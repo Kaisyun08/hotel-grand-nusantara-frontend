@@ -9,7 +9,26 @@ import { hotelRooms } from '../data/hotelRooms';
 import { formatIDR, nightsBetween } from '../utils/formatters';
 import { BookingServices } from '../services/BookingServices';
 
-// Helper Pemeta Nama/ID Backend MySQL ke Key hotelRooms.js
+// Satu sumber mapping agar getLocalRoomData dan handleTypeChange 100% sinkron
+// Sesuaikan angka ID (1-6) dengan kolom id_tipe_kamar di tabel tipe_kamar MySQL
+const ID_TO_KEY = {
+  1: 'standardRoom',
+  2: 'superiorRoom',
+  3: 'deluxeRoom',
+  4: 'executiveRoom',
+  5: 'suiteRoom',
+  6: 'presidentialRoom',
+};
+
+const KEY_TO_ID = {
+  standardRoom: '1',
+  superiorRoom: '2',
+  deluxeRoom: '3',
+  executiveRoom: '4',
+  suiteRoom: '5',
+  presidentialRoom: '6',
+};
+
 const getLocalRoomData = (backendData, fallbackKey = 'standardRoom') => {
   const raw = Array.isArray(backendData)
     ? backendData[0]
@@ -19,28 +38,19 @@ const getLocalRoomData = (backendData, fallbackKey = 'standardRoom') => {
     return hotelRooms[fallbackKey] || hotelRooms.standardRoom;
   }
 
-  const idMap = {
-    1: 'standardRoom',
-    2: 'superiorRoom',
-    3: 'deluxeRoom',
-    4: 'executiveRoom',
-    5: 'suiteRoom',
-    6: 'presidentialRoom',
-  };
-
   const rawName = String(raw.nama_tipe || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 
-  let targetKey = idMap[raw.id_tipe_kamar];
+  let targetKey = ID_TO_KEY[raw.id_tipe_kamar];
 
   if (!targetKey) {
     if (rawName.includes('standard')) targetKey = 'standardRoom';
     else if (rawName.includes('superior')) targetKey = 'superiorRoom';
     else if (rawName.includes('deluxe')) targetKey = 'deluxeRoom';
     else if (rawName.includes('executive')) targetKey = 'executiveRoom';
-    else if (rawName.includes('presidential')) targetKey = 'presidentialRoom';
     else if (rawName.includes('suite')) targetKey = 'suiteRoom';
+    else if (rawName.includes('presidential')) targetKey = 'presidentialRoom';
     else targetKey = fallbackKey;
   }
 
@@ -70,6 +80,7 @@ export default function RoomDetail() {
   const [guests, setGuests] = useState('2');
   const [isLoading, setIsLoading] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState('transfer');
+  const [bed, setBed] = useState('king');
 
   const [alertConfig, setAlertConfig] = useState({
     isOpen: false,
@@ -96,7 +107,7 @@ export default function RoomDetail() {
       .finally(() => setIsLoading(false));
   }, [roomTypeIdFromUrl, selectedType]);
 
-  const roomData =
+  const baseRoom =
     currentRoom ||
     hotelRooms[selectedType] ||
     hotelRooms.standardRoom || {
@@ -106,23 +117,22 @@ export default function RoomDetail() {
       images: [],
     };
 
+  const resolvedTypeId = Number(
+    baseRoom.id_tipe_kamar || KEY_TO_ID[selectedType] || roomTypeIdFromUrl || 1
+  );
+
+  const roomData = {
+    ...baseRoom,
+    id: resolvedTypeId,
+    id_tipe_kamar: resolvedTypeId,
+  };
+
   const rawNights = nightsBetween(checkIn, checkOut);
   const nights = Number.isNaN(rawNights) || rawNights < 0 ? 0 : rawNights;
   const total = nights * (roomData.price || 0);
 
   const handleTypeChange = (typeKey) => {
-    const idMap = {
-      standardRoom: '1',
-      superiorRoom: '2',
-      deluxeRoom: '3',
-      executiveRoom: '4',
-      executive: '4',
-      suiteRoom: '5',
-      suite: '5',
-      presidentialRoom: '6',
-    };
-    const targetId = idMap[typeKey] || '1';
-
+    const targetId = KEY_TO_ID[typeKey] || '1';
     setSearchParams({ id: targetId, type: typeKey });
     setActiveImage(0);
 
@@ -136,35 +146,49 @@ export default function RoomDetail() {
     setCheckIn(value);
     if (checkOut && value && checkOut <= value) setCheckOut('');
   };
+
   const handleCheckOut = (value) => {
     setCheckOut(value);
   };
 
-  const handleBookingSubmit = async (e) => {
-    e.preventDefault();
-    if (nights < 1) {
+  const handleBookingSubmit = async (e, selectedUnit = null) => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
+
+    if (!checkIn || !checkOut || nights < 1) {
       setAlertConfig({
         isOpen: true,
         title: 'Tanggal Tidak Valid',
-        message: 'Tanggal check-out harus setelah tanggal check-in.',
+        message: 'Pastikan tanggal check-in sudah diisi dan tanggal check-out setelah check-in.',
         type: 'error',
       });
       return;
     }
 
-    const currentUser = JSON.parse(sessionStorage.getItem('user') || 'null');
+    let currentUser = null;
+    try {
+      const rawUser = sessionStorage.getItem('user');
+      if (rawUser && rawUser !== 'undefined') {
+        currentUser = JSON.parse(rawUser);
+      }
+    } catch (err) {
+      console.error('Gagal membaca session user:', err);
+    }
+
     const idTamu = currentUser?.id_tamu || currentUser?.id_user || currentUser?.id;
 
     if (!currentUser || !idTamu) {
       navigate('/login', {
         state: {
-          from: `/room-detail?id=${roomData?.id_tipe_kamar || roomTypeIdFromUrl}&type=${selectedType}`,
+          from: `/room-detail?id=${resolvedTypeId}&type=${selectedType}`,
           booking: {
             type: selectedType,
-            typeId: roomData?.id_tipe_kamar || roomTypeIdFromUrl,
+            typeId: resolvedTypeId,
             checkIn,
             checkOut,
             guests,
+            bed,
             paymentMethod,
           },
         },
@@ -172,14 +196,17 @@ export default function RoomDetail() {
       return;
     }
 
-    const targetTipeId = Number(roomData?.id_tipe_kamar || roomTypeIdFromUrl);
+    const assignedKamarId =
+      selectedUnit?.id_kamar || selectedUnit?.id || roomData?.id_kamar;
 
     const bookingPayload = {
       id_tamu: Number(idTamu),
-      id_tipe_kamar: targetTipeId,
-      id_kamar: Number(roomData?.id_kamar || targetTipeId),
+      id_tipe_kamar: resolvedTypeId,
+      ...(assignedKamarId ? { id_kamar: Number(assignedKamarId) } : {}),
       tanggal_check_in: checkIn,
       tanggal_check_out: checkOut,
+      jumlah_tamu: Number(guests),
+      tipe_kasur: bed,
       status_reservasi: 'pending',
       total_biaya: total,
       metode: paymentMethod,
@@ -357,6 +384,7 @@ export default function RoomDetail() {
               checkIn={checkIn}
               checkOut={checkOut}
               guests={guests}
+              bed={bed}
               nights={nights}
               total={total}
               paymentMethod={paymentMethod}
@@ -364,6 +392,7 @@ export default function RoomDetail() {
               onCheckInChange={handleCheckIn}
               onCheckOutChange={handleCheckOut}
               onGuestsChange={setGuests}
+              onBedChange={setBed}
               onSubmit={handleBookingSubmit}
             />
           </div>

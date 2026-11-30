@@ -1,4 +1,4 @@
-const BASE_URL = 'http://192.168.1.103:3000/api';
+const BASE_URL = 'http://192.168.110.223:3000/api';
 
 export const BookingServices = {
   // 1. DIBUTUHKAN USER: Membuat Reservasi Baru (POST)

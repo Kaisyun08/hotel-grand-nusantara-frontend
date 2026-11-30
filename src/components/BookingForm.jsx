@@ -15,6 +15,7 @@ export default function BookingForm({
   onCheckInChange,
   onCheckOutChange,
   onGuestsChange,
+  onBedChange,
   onSubmit,
 }) {
   const [availableRooms, setAvailableRooms] = useState([]);
@@ -22,27 +23,37 @@ export default function BookingForm({
 
   const roomId = currentRoom?.id_tipe_kamar || currentRoom?.id;
 
-  // EFEK: Cek ketersediaan kamar ke Backend saat tanggal checkIn dan checkOut terisi
+  // Cek ketersediaan unit kamar sesuai tipe kamar aktif ke Backend
   useEffect(() => {
     if (roomId && checkIn && checkOut && nights > 0) {
       setIsChecking(true);
       RoomServices.getAvailableRooms(roomId, checkIn, checkOut)
         .then((data) => {
-          setAvailableRooms(data);
+          const list = Array.isArray(data) ? data : data?.data || [];
+          setAvailableRooms(list);
         })
         .catch((err) => {
           console.error('Gagal mengecek ketersediaan kamar:', err);
+          setAvailableRooms([]);
         })
         .finally(() => {
           setIsChecking(false);
         });
+    } else {
+      setAvailableRooms([]);
     }
   }, [roomId, checkIn, checkOut, nights]);
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    // Teruskan event beserta unit kamar tersedia pertama (jika ada) ke RoomDetail
+    onSubmit(e, availableRooms[0] || null);
+  };
 
   return (
     <aside className="lg:col-span-1">
       <form
-        onSubmit={onSubmit}
+        onSubmit={handleFormSubmit}
         className="bg-white rounded-2xl p-6 border border-gray-100 shadow-md lg:sticky lg:top-20 space-y-4"
       >
         {/* PRICE HEADER */}
@@ -104,6 +115,7 @@ export default function BookingForm({
           </select>
         </div>
 
+        {/* PILIHAN KASUR */}
         <div>
           <label htmlFor="bed" className="block text-xs font-semibold text-gray-600 mb-1">
             Select Bed
@@ -111,15 +123,15 @@ export default function BookingForm({
           <select
             id="bed"
             value={bed}
-            onChange={(e) => onBedChange(e.target.value)}
-            className='w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white'
+            onChange={(e) => onBedChange && onBedChange(e.target.value)}
+            className="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white"
           >
             <option value="king">Single Bed</option>
             <option value="twin">Twin Bed</option>
           </select>
         </div>
 
-        {/* KOTAK METODE PEMBAYARAN */}
+        {/* METODE PEMBAYARAN */}
         <div>
           <label htmlFor="paymentMethod" className="block text-xs font-semibold text-gray-600 mb-1">
             Payment Method
@@ -136,10 +148,22 @@ export default function BookingForm({
         </div>
 
         {/* STATUS KETERSEDIAAN DARI BACKEND */}
-        {isChecking && (
+        {isChecking ? (
           <p className="text-xs text-amber-600 animate-pulse font-medium">
             Checking room availability...
           </p>
+        ) : (
+          nights > 0 && (
+            <p
+              className={`text-xs font-medium ${
+                availableRooms.length > 0 ? 'text-emerald-600' : 'text-red-500'
+              }`}
+            >
+              {availableRooms.length > 0
+                ? `${availableRooms.length} unit(s) available for ${currentRoom.name}`
+                : `No units available for ${currentRoom.name} on selected dates`}
+            </p>
+          )
         )}
 
         {/* RINCIAN HARGA */}
